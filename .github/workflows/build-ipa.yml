@@ -1,0 +1,38 @@
+name: Build unsigned IPA
+
+on:
+  workflow_dispatch:      # the "Run workflow" button in the Actions tab
+  push:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate the Xcode project
+        run: xcodegen generate
+
+      - name: Build (no signing)
+        run: |
+          xcodebuild -project Makt00b.xcodeproj -scheme Makt00b \
+            -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Package the unsigned .ipa
+        run: |
+          mkdir Payload
+          cp -R build/Build/Products/Release-iphoneos/Makt00b.app Payload/
+          zip -qry Makt00b-unsigned.ipa Payload
+          ls -l Makt00b-unsigned.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Makt00b-unsigned-ipa
+          path: Makt00b-unsigned.ipa
