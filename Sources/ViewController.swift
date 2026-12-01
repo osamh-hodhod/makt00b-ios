@@ -200,8 +200,11 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         if let url = navigationAction.request.url, let scheme = url.scheme?.lowercased() {
-            if scheme == "https" || scheme == "http" {
-                present(SFSafariViewController(url: url), animated: true)
+            if (scheme == "https" || scheme == "http"), url.host?.lowercased() == appHost, url.path.hasPrefix("/admin") {
+                /* 1.1.1: the management page opens in this web view, not on top of it, so the chat page is not left running underneath */
+                webView.load(URLRequest(url: url))
+            } else if scheme == "https" || scheme == "http" {
+                presentTop(SFSafariViewController(url: url))
             } else {
                 UIApplication.shared.open(url, options: [:], completionHandler: nil)
             }
@@ -236,13 +239,36 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         decisionHandler(origin.host.lowercased() == appHost && type != .camera ? .grant : .deny)
     }
 
+
+    // MARK: 1.1.1 safe presenting. WebKit crashes the app if a JavaScript panel's completion handler is never called,
+    // and UIKit silently refuses to present over a screen that is already busy. So: present on the top-most screen,
+    // and when that is impossible answer the page at once.
+
+    private func topMost() -> UIViewController {
+        var t: UIViewController = self
+        while let p = t.presentedViewController { t = p }
+        return t
+    }
+
+    private func presentTop(_ vc: UIViewController) {
+        let t = topMost()
+        if t is UIAlertController || t.isBeingDismissed || t.isBeingPresented { return }
+        t.present(vc, animated: true)
+    }
+
+    private func showPanel(_ a: UIAlertController, onFail: @escaping () -> Void) {
+        let t = topMost()
+        if view.window == nil || t is UIAlertController || t.isBeingDismissed || t.isBeingPresented { onFail(); return }
+        t.present(a, animated: true)
+    }
+
     // MARK: JavaScript dialogs. The page uses alert, confirm and prompt, and WKWebView shows none of them by itself.
 
     func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
                  initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void) {
         let a = UIAlertController(title: nil, message: message, preferredStyle: .alert)
         a.addAction(UIAlertAction(title: "تمام", style: .default) { _ in completionHandler() })
-        present(a, animated: true)
+        showPanel(a, onFail: { completionHandler() })
     }
 
     func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
@@ -250,7 +276,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         let a = UIAlertController(title: nil, message: message, preferredStyle: .alert)
         a.addAction(UIAlertAction(title: "إلغاء", style: .cancel) { _ in completionHandler(false) })
         a.addAction(UIAlertAction(title: "تمام", style: .default) { _ in completionHandler(true) })
-        present(a, animated: true)
+        showPanel(a, onFail: { completionHandler(false) })
     }
 
     func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?,
@@ -259,6 +285,6 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         a.addTextField { $0.text = defaultText }
         a.addAction(UIAlertAction(title: "إلغاء", style: .cancel) { _ in completionHandler(nil) })
         a.addAction(UIAlertAction(title: "تمام", style: .default) { _ in completionHandler(a.textFields?.first?.text) })
-        present(a, animated: true)
+        showPanel(a, onFail: { completionHandler(nil) })
     }
 }
