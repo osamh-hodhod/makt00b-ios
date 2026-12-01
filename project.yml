@@ -7,8 +7,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "1.0.0"
-    CURRENT_PROJECT_VERSION: "1"
+    MARKETING_VERSION: "1.1.0"
+    CURRENT_PROJECT_VERSION: "3"
 targets:
   Makt00b:
     type: application
@@ -33,4 +33,7 @@ targets:
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         ITSAppUsesNonExemptEncryption: false
+        UIBackgroundModes: [audio]
         NSMicrophoneUsageDescription: "Makt00b needs the microphone for the voice room. / مكتوب بيحتاج الميكروفون عشان غرفة الصوت."
+        NSCameraUsageDescription: "Makt00b needs the camera only when you take a photo to send in the chat. / مكتوب بيحتاج الكاميرا بس لما تاخد صورة تبعتها في الشات."
+        NSPhotoLibraryUsageDescription: "Makt00b needs access to your photos only when you pick a picture to send in the chat. / مكتوب بيحتاج الصور بس لما تختار صورة تبعتها في الشات."
