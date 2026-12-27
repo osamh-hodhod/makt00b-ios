@@ -1,0 +1,146 @@
+# Builds the iPhone app unsigned, proves it opens on a simulator, and publishes
+# the .ipa, the simulator bundle and the launch screenshots on the ios-out branch.
+# Nothing here signs anything: he signs it himself and installs it with SideStore.
+name: iPhone build and launch check
+
+on:
+  push:
+    branches: [ios]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  BUNDLE_ID: net.makt00b.talk
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tool versions, and the site the app opens
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          curl -sS -o /dev/null -w 'chat.html HTTP %{http_code}\n' https://chat.makt00b.workers.dev/chat.html
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate the Xcode project
+        run: |
+          xcodegen generate
+          xcodebuild -list -project Makt00b.xcodeproj
+
+      - name: Build for the phone (no signing)
+        run: |
+          set -o pipefail
+          xcodebuild -project Makt00b.xcodeproj -scheme Makt00b \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Package the unsigned .ipa
+        run: |
+          set -euo pipefail
+          APP="build/Build/Products/Release-iphoneos/Makt00b.app"
+          test -d "$APP"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Info.plist"
+          echo "--- signing state of the built app (empty means unsigned):"
+          codesign -dv "$APP" 2>&1 || true
+          rm -rf Payload Makt00b-unsigned.ipa
+          mkdir Payload
+          cp -R "$APP" Payload/
+          zip -qry Makt00b-unsigned.ipa Payload
+          ls -lh Makt00b-unsigned.ipa
+          unzip -l Makt00b-unsigned.ipa | head -12
+
+      - name: Build for the simulator
+        run: |
+          set -o pipefail
+          xcodebuild -project Makt00b.xcodeproj -scheme Makt00b \
+            -configuration Debug \
+            -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath simbuild \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Install it on a simulator, launch it, photograph it
+        run: |
+          set -euo pipefail
+          APP="simbuild/Build/Products/Debug-iphonesimulator/Makt00b.app"
+          test -d "$APP"
+          RUNTIME=$(xcrun simctl list runtimes | grep -oE 'com\.apple\.CoreSimulator\.SimRuntime\.iOS-[0-9-]+' | tail -1)
+          DEVTYPE=$(xcrun simctl list devicetypes | grep -oE 'com\.apple\.CoreSimulator\.SimDeviceType\.iPhone-1[5-9]' | tail -1)
+          echo "runtime=$RUNTIME device=$DEVTYPE"
+          UDID=$(xcrun simctl create makt00b-launch-check "$DEVTYPE" "$RUNTIME")
+          echo "udid=$UDID"
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl install "$UDID" "$APP"
+          mkdir -p out
+          # First launch exactly as he will see it: iOS asks for notifications on the first run.
+          xcrun simctl launch "$UDID" "$BUNDLE_ID"
+          sleep 12
+          xcrun simctl io "$UDID" screenshot /tmp/shot-first-run.png
+          echo "--- the app process after the first launch:"
+          xcrun simctl spawn "$UDID" launchctl list | grep -i makt00b || true
+          xcrun simctl terminate "$UDID" "$BUNDLE_ID" || true
+          # Same build, second launch with the permission dialog skipped, so the page itself is photographed.
+          xcrun simctl launch "$UDID" "$BUNDLE_ID" -makt00bNoPrompt
+          sleep 25
+          xcrun simctl io "$UDID" screenshot /tmp/shot-page.png
+          sleep 20
+          xcrun simctl io "$UDID" screenshot /tmp/shot-page-later.png
+          xcrun simctl terminate "$UDID" "$BUNDLE_ID" || true
+          cp /tmp/shot-first-run.png /tmp/shot-page.png /tmp/shot-page-later.png out/
+          ditto -c -k --sequesterRsrc --keepParent "$APP" out/Makt00b-simulator.zip
+          ls -lh out
+
+      - name: Write the build record
+        run: |
+          set -euo pipefail
+          {
+            echo "run_id=$GITHUB_RUN_ID"
+            echo "commit=$GITHUB_SHA"
+            echo "result=success"
+            xcodebuild -version | sed 's/^/xcodebuild: /'
+            echo "iphoneos_sdk=$(xcrun --sdk iphonesimulator --show-sdk-version)"
+            echo "simulator_sdk=$(xcrun --sdk iphonesimulator --show-sdk-version)"
+            echo "bundle_id=$BUNDLE_ID"
+            /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "build/Build/Products/Release-iphoneos/Makt00b.app/Info.plist" | sed 's/^/version=/'
+            /usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "build/Build/Products/Release-iphoneos/Makt00b.app/Info.plist" | sed 's/^/build=/'
+            echo "--- simulator runtimes on the build machine:"
+            xcrun simctl list runtimes
+          } > out/STATUS.txt
+          cat out/STATUS.txt
+
+      - name: Publish on the ios-out branch
+        if: github.ref == 'refs/heads/ios'
+        run: |
+          set -euo pipefail
+          cp Makt00b-unsigned.ipa out/
+          shasum -a 256 out/Makt00b-unsigned.ipa out/Makt00b-simulator.zip > out/SHA256.txt
+          cat out/SHA256.txt
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout --orphan ios-out
+          git rm -rf . > /dev/null 2>&1 || true
+          rm -rf Makt00b.xcodeproj Payload build simbuild Sources Resources .github 2>/dev/null || true
+          cp out/* .
+          rm -rf out
+          git add -A
+          git commit -m "unsigned ipa, simulator bundle and launch screenshots from ${GITHUB_SHA}"
+          git push -f origin ios-out
