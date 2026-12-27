@@ -48,7 +48,11 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         // 1.1.0: unread private messages on the app icon, and a local notice. No push (APNs) service is used.
         let nc = UNUserNotificationCenter.current()
         nc.delegate = self
-        nc.requestAuthorization(options: [.alert, .badge, .sound]) { _, _ in }
+        // -makt00bNoPrompt is used by the build machine only: the system's permission dialog
+        // would otherwise sit on top of the page in the launch screenshot.
+        if !ProcessInfo.processInfo.arguments.contains("-makt00bNoPrompt") {
+            nc.requestAuthorization(options: [.alert, .badge, .sound]) { _, _ in }
+        }
         webView.load(URLRequest(url: startURL))
         // 1.0.1: while the page is inside a voice room, keep an active audio session so iOS lets the app keep playing the room (and keep the microphone session) in the background.
         voiceTimer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in self?.checkVoice(); self?.checkUnread() }
